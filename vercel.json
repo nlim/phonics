@@ -14,5 +14,8 @@
       "src": "/(.*)",
       "dest": "/frontend/dist/$1"
     }
-  ]
+  ],
+  "git": {
+    "deploymentEnabled": false
+  }
 }

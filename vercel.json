@@ -2,7 +2,7 @@
   "version": 2,
   "functions": {
     "api/**/*.rs": {
-      "runtime": "vercel-rust@2.4.0"
+      "runtime": "vercel-rust@4.0.11"
     }
   },
   "routes": [

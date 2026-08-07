@@ -1,6 +1,7 @@
 {
   "name": "dioxus-vercel-deploy",
   "scripts": {
-    "build": "command -v rustup || (curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y) && export PATH=$HOME/.cargo/bin:/rust/bin:$PATH && rustup target add wasm32-unknown-unknown 2>/dev/null || true && cargo install dioxus-cli --locked && cd frontend && dx build --release"
+    "build": "command -v rustup || (curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y) && export PATH=$HOME/.cargo/bin:/rust/bin:$PATH && rustup target add wasm32-unknown-unknown 2>/dev/null || true && cargo install dioxus-cli --locked && cd frontend && dx build --release",
+    "deploy:frontend": "./scripts/deploy-frontend.sh"
   }
 }

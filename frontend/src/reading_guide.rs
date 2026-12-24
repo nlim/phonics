@@ -2,10 +2,18 @@ use dioxus::prelude::*;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(inline_js = r#"
+function clearSpeakingHighlights() {
+    if (typeof document === 'undefined') return;
+    document.querySelectorAll('.is-speaking').forEach((el) => {
+        el.classList.remove('is-speaking');
+    });
+}
+
 export function speak_text(text, rate) {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     const synth = window.speechSynthesis;
     synth.cancel();
+    clearSpeakingHighlights();
     const trimmed = text.trim();
     if (!trimmed) return;
     const utterance = new SpeechSynthesisUtterance(trimmed);
@@ -14,13 +22,60 @@ export function speak_text(text, rate) {
     synth.speak(utterance);
 }
 
+export function speak_sequence(containerId, stepsJoined, textsJoined, rate) {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const synth = window.speechSynthesis;
+    synth.cancel();
+    clearSpeakingHighlights();
+
+    const steps = stepsJoined ? stepsJoined.split('||') : [];
+    const texts = textsJoined ? textsJoined.split('||') : [];
+    const count = Math.min(steps.length, texts.length);
+    if (count === 0) return;
+
+    const runId = (window.__phonicsSpeechRunId = (window.__phonicsSpeechRunId || 0) + 1);
+
+    const setHighlight = (stepSpec, active) => {
+        if (window.__phonicsSpeechRunId !== runId) return;
+        const root = document.getElementById(containerId);
+        if (!root) return;
+        stepSpec.split(',').forEach((s) => {
+            const el = root.querySelector(`[data-speak-step="${s}"]`);
+            if (!el) return;
+            if (active) {
+                el.classList.remove('is-speaking');
+                void el.offsetWidth;
+                el.classList.add('is-speaking');
+            } else {
+                el.classList.remove('is-speaking');
+            }
+        });
+    };
+
+    for (let i = 0; i < count; i++) {
+        const text = texts[i].trim();
+        const stepSpec = steps[i];
+        if (!text) continue;
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.rate = rate;
+        utterance.pitch = 1.0;
+        utterance.onstart = () => setHighlight(stepSpec, true);
+        utterance.onend = () => setHighlight(stepSpec, false);
+        utterance.onerror = () => setHighlight(stepSpec, false);
+        synth.speak(utterance);
+    }
+}
+
 export function stop_speech() {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    window.__phonicsSpeechRunId = (window.__phonicsSpeechRunId || 0) + 1;
     window.speechSynthesis.cancel();
+    clearSpeakingHighlights();
 }
 "#)]
 extern "C" {
-    fn speak_text(text: &str, rate: f32);
+    pub fn speak_text(text: &str, rate: f32);
+    fn speak_sequence(container_id: &str, steps_joined: &str, texts_joined: &str, rate: f32);
     fn stop_speech();
 }
 
@@ -940,22 +995,34 @@ fn sentence_plain_text(line: &SentenceLine) -> String {
     s
 }
 
+fn speak_word_row(container_id: &str, row: &WordRow) {
+    let mut steps: Vec<String> = (0..row.cells.len()).map(|i| i.to_string()).collect();
+    steps.push("arrow,word".to_string());
+    let mut texts: Vec<&str> = row.cells.iter().map(|(t, _)| *t).collect();
+    texts.push(row.word);
+    speak_sequence(container_id, &steps.join("||"), &texts.join("||"), 0.82);
+}
+
+fn speak_indexed_list(container_id: &str, items: &[&str], rate: f32) {
+    let steps: Vec<String> = (0..items.len()).map(|i| i.to_string()).collect();
+    speak_sequence(container_id, &steps.join("||"), &items.join("||"), rate);
+}
+
 #[component]
 fn InteractivePageCard(page_idx: usize, page_num: usize, total: usize) -> Element {
     let page = &PAGES[page_idx];
     let mut active_idx = use_signal(|| 0usize);
-    let mut anim_tick = use_signal(|| 0u32);
-    let mut active_cell = use_signal(|| Option::<usize>::None);
+    let card_id = format!("card-{page_idx}");
 
     rsx! {
-        article { class: "guide-page guide-page-interactive",
+        article { id: "{card_id}", class: "guide-page guide-page-interactive",
             span { class: "guide-page-num", "Page {page_num} / {total}" }
             match page.content {
                 PageContent::Cover { level, subtitle, tagline } => {
                     let spoken = format!("{level}. {subtitle}. {tagline}");
-                    let tick = *anim_tick.read();
+                    let cid = card_id.clone();
                     rsx! {
-                        div { class: "guide-cover anim-pop-in", key: "cover-{tick}",
+                        div { class: "guide-cover", "data-speak-step": "0",
                             div { class: "guide-cover-badge", "Interactive Lesson Guide" }
                             h2 { class: "guide-cover-title", "{level}" }
                             p { class: "guide-cover-subtitle", "{subtitle}" }
@@ -965,8 +1032,7 @@ fn InteractivePageCard(page_idx: usize, page_num: usize, total: usize) -> Elemen
                             button {
                                 class: "tts-btn tts-speak",
                                 onclick: move |_| {
-                                    anim_tick.set(anim_tick() + 1);
-                                    speak_text(&spoken, 0.92);
+                                    speak_sequence(&cid, "0", &spoken, 0.92);
                                 },
                                 "🔊 Speak"
                             }
@@ -979,29 +1045,26 @@ fn InteractivePageCard(page_idx: usize, page_num: usize, total: usize) -> Elemen
                     }
                 }
                 PageContent::RimeList { lesson, subtitle, rimes } => {
-                    let all_text = rimes.join(", ");
-                    let tick = *anim_tick.read();
-                    let sel = *active_idx.read();
+                    let cid_all = card_id.clone();
                     rsx! {
                         div { class: "guide-lesson-header",
                             span { class: "guide-lesson-badge", "{lesson}" }
                             p { class: "guide-lesson-subtitle", "{subtitle}" }
                         }
-                        p { class: "interactive-hint", "Tap a sound to hear it" }
+                        p { class: "interactive-hint", "Tap a sound or press Read All" }
                         div { class: "guide-rime-grid",
                             for (i, rime) in rimes.iter().enumerate() {
                                 {
                                     let rime_str = *rime;
-                                    let is_active = sel == i && tick > 0;
-                                    let key_tick = if is_active { tick } else { 0 };
+                                    let cid = card_id.clone();
+                                    let step = i.to_string();
                                     rsx! {
                                         button {
-                                            key: "rime-{i}-{key_tick}",
-                                            class: if is_active { "guide-rime-pill interactive-tile anim-bounce" } else { "guide-rime-pill interactive-tile" },
+                                            key: "rime-{i}",
+                                            "data-speak-step": "{step}",
+                                            class: "guide-rime-pill interactive-tile",
                                             onclick: move |_| {
-                                                active_idx.set(i);
-                                                anim_tick.set(anim_tick() + 1);
-                                                speak_text(rime_str, 0.85);
+                                                speak_sequence(&cid, &step, rime_str, 0.82);
                                             },
                                             "{rime_str}"
                                         }
@@ -1013,8 +1076,7 @@ fn InteractivePageCard(page_idx: usize, page_num: usize, total: usize) -> Elemen
                             button {
                                 class: "tts-btn tts-speak",
                                 onclick: move |_| {
-                                    anim_tick.set(anim_tick() + 1);
-                                    speak_text(&all_text, 0.82);
+                                    speak_indexed_list(&cid_all, rimes, 0.8);
                                 },
                                 "🔊 Read All"
                             }
@@ -1034,14 +1096,14 @@ fn InteractivePageCard(page_idx: usize, page_num: usize, total: usize) -> Elemen
                     let count = flat.len();
                     let idx = (*active_idx.read()).min(count.saturating_sub(1));
                     let (heading, row) = flat[idx];
-                    let tick = *anim_tick.read();
-                    let popped_cell = *active_cell.read();
-                    let word_for_speak = row.word;
-                    let word_for_result = row.word;
                     let prev_idx = if idx == 0 { count.saturating_sub(1) } else { idx - 1 };
-                    let prev_word = flat[prev_idx].1.word;
+                    let prev_row = flat[prev_idx].1;
                     let next_idx = (idx + 1) % count;
-                    let next_word = flat[next_idx].1.word;
+                    let next_row = flat[next_idx].1;
+                    let cid_prev = card_id.clone();
+                    let cid_speak = card_id.clone();
+                    let cid_next = card_id.clone();
+                    let cid_word = card_id.clone();
 
                     rsx! {
                         div { class: "guide-lesson-header",
@@ -1051,28 +1113,23 @@ fn InteractivePageCard(page_idx: usize, page_num: usize, total: usize) -> Elemen
 
                         h3 { class: "guide-blend-heading", "{heading}" }
 
-                        // Animated single-word blending stage
+                        // Audio-synced single-word blending stage
                         div {
-                            class: if tick > 0 { "interactive-stage anim-blend" } else { "interactive-stage" },
-                            key: "stage-{idx}-{tick}",
+                            class: "interactive-stage",
+                            key: "stage-{idx}",
                             div { class: "guide-cells interactive-cells",
                                 for (ci, (text, is_hl)) in row.cells.iter().enumerate() {
                                     {
                                         let cell_text = *text;
-                                        let is_cell_pop = popped_cell == Some(ci);
-                                        let delay_class = match ci {
-                                            0 => "blend-step-0",
-                                            1 => "blend-step-1",
-                                            _ => "blend-step-2",
-                                        };
+                                        let cid = card_id.clone();
+                                        let step = ci.to_string();
                                         let base = if *is_hl { "guide-cell highlight interactive-cell" } else { "guide-cell interactive-cell" };
-                                        let extra = if is_cell_pop { " cell-tapped" } else { "" };
                                         rsx! {
                                             button {
-                                                class: "{base} {delay_class}{extra}",
+                                                "data-speak-step": "{step}",
+                                                class: "{base}",
                                                 onclick: move |_| {
-                                                    active_cell.set(Some(ci));
-                                                    speak_text(cell_text, 0.8);
+                                                    speak_sequence(&cid, &step, cell_text, 0.8);
                                                 },
                                                 "{cell_text}"
                                             }
@@ -1080,13 +1137,12 @@ fn InteractivePageCard(page_idx: usize, page_num: usize, total: usize) -> Elemen
                                     }
                                 }
                             }
-                            span { class: "guide-arrow blend-step-arrow", "→" }
+                            span { class: "guide-arrow", "data-speak-step": "arrow", "→" }
                             button {
-                                class: "guide-result-word interactive-result blend-step-word",
+                                "data-speak-step": "word",
+                                class: "guide-result-word interactive-result",
                                 onclick: move |_| {
-                                    active_cell.set(None);
-                                    anim_tick.set(anim_tick() + 1);
-                                    speak_text(word_for_result, 0.85);
+                                    speak_sequence(&cid_word, "arrow,word", row.word, 0.85);
                                 },
                                 "{row.word}"
                             }
@@ -1098,20 +1154,16 @@ fn InteractivePageCard(page_idx: usize, page_num: usize, total: usize) -> Elemen
                                 class: "tts-btn tts-nav",
                                 onclick: move |_| {
                                     active_idx.set(prev_idx);
-                                    active_cell.set(None);
-                                    anim_tick.set(anim_tick() + 1);
-                                    speak_text(prev_word, 0.85);
+                                    speak_word_row(&cid_prev, &prev_row);
                                 },
                                 "← Prev"
                             }
                             button {
                                 class: "tts-btn tts-speak",
                                 onclick: move |_| {
-                                    active_cell.set(None);
-                                    anim_tick.set(anim_tick() + 1);
-                                    speak_text(word_for_speak, 0.85);
+                                    speak_word_row(&cid_speak, &row);
                                 },
-                                "🔊 Speak"
+                                "🔊 Blend & Speak"
                             }
                             button {
                                 class: "tts-btn tts-stop",
@@ -1122,9 +1174,7 @@ fn InteractivePageCard(page_idx: usize, page_num: usize, total: usize) -> Elemen
                                 class: "tts-btn tts-nav",
                                 onclick: move |_| {
                                     active_idx.set(next_idx);
-                                    active_cell.set(None);
-                                    anim_tick.set(anim_tick() + 1);
-                                    speak_text(next_word, 0.85);
+                                    speak_word_row(&cid_next, &next_row);
                                 },
                                 "Next →"
                             }
@@ -1135,14 +1185,14 @@ fn InteractivePageCard(page_idx: usize, page_num: usize, total: usize) -> Elemen
                             for (wi, (_, wrow)) in flat.iter().enumerate() {
                                 {
                                     let w = wrow.word;
+                                    let pill_row = *wrow;
+                                    let cid = card_id.clone();
                                     rsx! {
                                         button {
                                             class: if wi == idx { "word-pill active" } else { "word-pill" },
                                             onclick: move |_| {
                                                 active_idx.set(wi);
-                                                active_cell.set(None);
-                                                anim_tick.set(anim_tick() + 1);
-                                                speak_text(w, 0.85);
+                                                speak_word_row(&cid, &pill_row);
                                             },
                                             "{w}"
                                         }
@@ -1153,28 +1203,25 @@ fn InteractivePageCard(page_idx: usize, page_num: usize, total: usize) -> Elemen
                     }
                 }
                 PageContent::SightWords { words } => {
-                    let all_text = words.join(", ");
-                    let tick = *anim_tick.read();
-                    let sel = *active_idx.read();
+                    let cid_all = card_id.clone();
                     rsx! {
                         div { class: "guide-lesson-header",
                             span { class: "guide-lesson-badge", "Sight Words" }
-                            p { class: "guide-lesson-subtitle", "Tap any word to hear it" }
+                            p { class: "guide-lesson-subtitle", "Tap any word or press Read All" }
                         }
                         div { class: "guide-sight-grid",
                             for (i, word) in words.iter().enumerate() {
                                 {
                                     let w = *word;
-                                    let is_active = sel == i && tick > 0;
-                                    let key_tick = if is_active { tick } else { 0 };
+                                    let cid = card_id.clone();
+                                    let step = i.to_string();
                                     rsx! {
                                         button {
-                                            key: "sight-{i}-{key_tick}",
-                                            class: if is_active { "guide-sight-word interactive-tile anim-bounce" } else { "guide-sight-word interactive-tile" },
+                                            key: "sight-{i}",
+                                            "data-speak-step": "{step}",
+                                            class: "guide-sight-word interactive-tile",
                                             onclick: move |_| {
-                                                active_idx.set(i);
-                                                anim_tick.set(anim_tick() + 1);
-                                                speak_text(w, 0.85);
+                                                speak_sequence(&cid, &step, w, 0.85);
                                             },
                                             "{w}"
                                         }
@@ -1186,8 +1233,7 @@ fn InteractivePageCard(page_idx: usize, page_num: usize, total: usize) -> Elemen
                             button {
                                 class: "tts-btn tts-speak",
                                 onclick: move |_| {
-                                    anim_tick.set(anim_tick() + 1);
-                                    speak_text(&all_text, 0.8);
+                                    speak_indexed_list(&cid_all, words, 0.8);
                                 },
                                 "🔊 Read All"
                             }
@@ -1208,9 +1254,9 @@ fn InteractivePageCard(page_idx: usize, page_num: usize, total: usize) -> Elemen
                     explanation,
                 } => {
                     let spoken = format!("{title}. {remember} {explanation}");
-                    let tick = *anim_tick.read();
+                    let cid = card_id.clone();
                     rsx! {
-                        div { class: "guide-concept anim-pop-in", key: "concept-{tick}",
+                        div { class: "guide-concept", "data-speak-step": "0",
                             p { class: "guide-concept-lessons", "{lessons}" }
                             h2 { class: "guide-concept-title", "{title}" }
                             p { class: "guide-concept-subtitle", "{subtitle}" }
@@ -1224,8 +1270,7 @@ fn InteractivePageCard(page_idx: usize, page_num: usize, total: usize) -> Elemen
                             button {
                                 class: "tts-btn tts-speak",
                                 onclick: move |_| {
-                                    anim_tick.set(anim_tick() + 1);
-                                    speak_text(&spoken, 0.92);
+                                    speak_sequence(&cid, "0", &spoken, 0.92);
                                 },
                                 "🔊 Read Aloud"
                             }
@@ -1238,33 +1283,27 @@ fn InteractivePageCard(page_idx: usize, page_num: usize, total: usize) -> Elemen
                     }
                 }
                 PageContent::Sentences { lesson, subtitle, lines } => {
-                    let tick = *anim_tick.read();
-                    let sel = *active_idx.read();
-                    let all_text: String = lines
-                        .iter()
-                        .map(sentence_plain_text)
-                        .collect::<Vec<_>>()
-                        .join(" ");
+                    let cid_all = card_id.clone();
+                    let all_plains: Vec<String> = lines.iter().map(sentence_plain_text).collect();
                     rsx! {
                         div { class: "guide-lesson-header",
                             span { class: "guide-lesson-badge", "{lesson}" }
                             p { class: "guide-lesson-subtitle", "{subtitle}" }
                         }
-                        p { class: "interactive-hint", "Tap any sentence to hear it" }
+                        p { class: "interactive-hint", "Tap any sentence or press Read All" }
                         div { class: "guide-sentences",
                             for (i, line) in lines.iter().enumerate() {
                                 {
                                     let plain = sentence_plain_text(line);
-                                    let is_active = sel == i && tick > 0;
-                                    let key_tick = if is_active { tick } else { 0 };
+                                    let cid = card_id.clone();
+                                    let step = i.to_string();
                                     rsx! {
                                         button {
-                                            key: "sent-{i}-{key_tick}",
-                                            class: if is_active { "guide-sentence interactive-sentence active anim-bounce" } else { "guide-sentence interactive-sentence" },
+                                            key: "sent-{i}",
+                                            "data-speak-step": "{step}",
+                                            class: "guide-sentence interactive-sentence",
                                             onclick: move |_| {
-                                                active_idx.set(i);
-                                                anim_tick.set(anim_tick() + 1);
-                                                speak_text(&plain, 0.85);
+                                                speak_sequence(&cid, &step, &plain, 0.85);
                                             },
                                             span { class: "sentence-speaker", "🔊" }
                                             span {
@@ -1285,8 +1324,8 @@ fn InteractivePageCard(page_idx: usize, page_num: usize, total: usize) -> Elemen
                             button {
                                 class: "tts-btn tts-speak",
                                 onclick: move |_| {
-                                    anim_tick.set(anim_tick() + 1);
-                                    speak_text(&all_text, 0.85);
+                                    let steps: Vec<String> = (0..all_plains.len()).map(|i| i.to_string()).collect();
+                                    speak_sequence(&cid_all, &steps.join("||"), &all_plains.join("||"), 0.85);
                                 },
                                 "🔊 Read All"
                             }

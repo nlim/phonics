@@ -1,4 +1,34 @@
 use dioxus::prelude::*;
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen(inline_js = r#"
+export function speak_text(text, rate) {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const synth = window.speechSynthesis;
+    synth.cancel();
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const utterance = new SpeechSynthesisUtterance(trimmed);
+    utterance.rate = rate;
+    utterance.pitch = 1.0;
+    synth.speak(utterance);
+}
+
+export function stop_speech() {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+}
+"#)]
+extern "C" {
+    fn speak_text(text: &str, rate: f32);
+    fn stop_speech();
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ViewMode {
+    FullSlides,
+    Interactive,
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum GuideSection {
@@ -809,6 +839,7 @@ const PAGES: &[GuidePage] = &[
 #[component]
 pub fn ReadingGuide() -> Element {
     let mut section = use_signal(|| GuideSection::All);
+    let mut view_mode = use_signal(|| ViewMode::FullSlides);
 
     let filters = [
         (GuideSection::All, "All Pages"),
@@ -825,31 +856,444 @@ pub fn ReadingGuide() -> Element {
         .collect();
 
     let total = visible_pages.len();
+    let is_interactive = *view_mode.read() == ViewMode::Interactive;
 
     rsx! {
         div { class: "guide-container",
+            // Two-mode toggle: Full Slides (default) vs Interactive + Speech
+            div { class: "guide-view-toggle",
+                button {
+                    class: if !is_interactive { "guide-view-btn active" } else { "guide-view-btn" },
+                    onclick: move |_| {
+                        stop_speech();
+                        view_mode.set(ViewMode::FullSlides);
+                    },
+                    "📖 Full Slides"
+                }
+                button {
+                    class: if is_interactive { "guide-view-btn active" } else { "guide-view-btn" },
+                    onclick: move |_| {
+                        stop_speech();
+                        view_mode.set(ViewMode::Interactive);
+                    },
+                    "🔊 Interactive"
+                }
+            }
+
             // Section filter pills
             div { class: "guide-filters",
                 for (sec, label_text) in filters {
                     button {
                         class: if *section.read() == sec { "guide-filter-btn active" } else { "guide-filter-btn" },
-                        onclick: move |_| section.set(sec),
+                        onclick: move |_| {
+                            stop_speech();
+                            section.set(sec);
+                        },
                         "{label_text}"
                     }
                 }
             }
 
-            p { class: "guide-count", "Scroll through {total} pages" }
+            p { class: "guide-count",
+                if is_interactive {
+                    "Tap any word or press Speak across {total} interactive lessons"
+                } else {
+                    "Scroll through {total} pages"
+                }
+            }
 
             // Scrollable pages stack
             div { class: "guide-pages",
-                for (idx, (_, page)) in visible_pages.iter().enumerate() {
+                for (idx, (orig_idx, page)) in visible_pages.iter().enumerate() {
                     {
                         let page_num = idx + 1;
-                        rsx! {
-                            article { class: "guide-page", key: "{page_num}",
-                                span { class: "guide-page-num", "Page {page_num} / {total}" }
-                                {render_page_content(page.content)}
+                        let orig_idx = *orig_idx;
+                        if is_interactive {
+                            rsx! {
+                                InteractivePageCard {
+                                    key: "interactive-{orig_idx}",
+                                    page_idx: orig_idx,
+                                    page_num: page_num,
+                                    total: total,
+                                }
+                            }
+                        } else {
+                            rsx! {
+                                article { class: "guide-page", key: "slide-{orig_idx}",
+                                    span { class: "guide-page-num", "Page {page_num} / {total}" }
+                                    {render_page_content(page.content)}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn sentence_plain_text(line: &SentenceLine) -> String {
+    let mut s = String::new();
+    for (part, _) in line.parts {
+        s.push_str(part);
+    }
+    s
+}
+
+#[component]
+fn InteractivePageCard(page_idx: usize, page_num: usize, total: usize) -> Element {
+    let page = &PAGES[page_idx];
+    let mut active_idx = use_signal(|| 0usize);
+    let mut anim_tick = use_signal(|| 0u32);
+    let mut active_cell = use_signal(|| Option::<usize>::None);
+
+    rsx! {
+        article { class: "guide-page guide-page-interactive",
+            span { class: "guide-page-num", "Page {page_num} / {total}" }
+            match page.content {
+                PageContent::Cover { level, subtitle, tagline } => {
+                    let spoken = format!("{level}. {subtitle}. {tagline}");
+                    let tick = *anim_tick.read();
+                    rsx! {
+                        div { class: "guide-cover anim-pop-in", key: "cover-{tick}",
+                            div { class: "guide-cover-badge", "Interactive Lesson Guide" }
+                            h2 { class: "guide-cover-title", "{level}" }
+                            p { class: "guide-cover-subtitle", "{subtitle}" }
+                            p { class: "guide-cover-tagline", "{tagline}" }
+                        }
+                        div { class: "tts-controls",
+                            button {
+                                class: "tts-btn tts-speak",
+                                onclick: move |_| {
+                                    anim_tick.set(anim_tick() + 1);
+                                    speak_text(&spoken, 0.92);
+                                },
+                                "🔊 Speak"
+                            }
+                            button {
+                                class: "tts-btn tts-stop",
+                                onclick: move |_| stop_speech(),
+                                "⏹ Stop"
+                            }
+                        }
+                    }
+                }
+                PageContent::RimeList { lesson, subtitle, rimes } => {
+                    let all_text = rimes.join(", ");
+                    let tick = *anim_tick.read();
+                    let sel = *active_idx.read();
+                    rsx! {
+                        div { class: "guide-lesson-header",
+                            span { class: "guide-lesson-badge", "{lesson}" }
+                            p { class: "guide-lesson-subtitle", "{subtitle}" }
+                        }
+                        p { class: "interactive-hint", "Tap a sound to hear it" }
+                        div { class: "guide-rime-grid",
+                            for (i, rime) in rimes.iter().enumerate() {
+                                {
+                                    let rime_str = *rime;
+                                    let is_active = sel == i && tick > 0;
+                                    let key_tick = if is_active { tick } else { 0 };
+                                    rsx! {
+                                        button {
+                                            key: "rime-{i}-{key_tick}",
+                                            class: if is_active { "guide-rime-pill interactive-tile anim-bounce" } else { "guide-rime-pill interactive-tile" },
+                                            onclick: move |_| {
+                                                active_idx.set(i);
+                                                anim_tick.set(anim_tick() + 1);
+                                                speak_text(rime_str, 0.85);
+                                            },
+                                            "{rime_str}"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        div { class: "tts-controls",
+                            button {
+                                class: "tts-btn tts-speak",
+                                onclick: move |_| {
+                                    anim_tick.set(anim_tick() + 1);
+                                    speak_text(&all_text, 0.82);
+                                },
+                                "🔊 Read All"
+                            }
+                            button {
+                                class: "tts-btn tts-stop",
+                                onclick: move |_| stop_speech(),
+                                "⏹ Stop"
+                            }
+                        }
+                    }
+                }
+                PageContent::WordGrid { lesson, subtitle, groups } => {
+                    let flat: Vec<(&'static str, WordRow)> = groups
+                        .iter()
+                        .flat_map(|g| g.rows.iter().map(move |r| (g.heading, *r)))
+                        .collect();
+                    let count = flat.len();
+                    let idx = (*active_idx.read()).min(count.saturating_sub(1));
+                    let (heading, row) = flat[idx];
+                    let tick = *anim_tick.read();
+                    let popped_cell = *active_cell.read();
+                    let word_for_speak = row.word;
+                    let word_for_result = row.word;
+                    let prev_idx = if idx == 0 { count.saturating_sub(1) } else { idx - 1 };
+                    let prev_word = flat[prev_idx].1.word;
+                    let next_idx = (idx + 1) % count;
+                    let next_word = flat[next_idx].1.word;
+
+                    rsx! {
+                        div { class: "guide-lesson-header",
+                            span { class: "guide-lesson-badge", "{lesson}" }
+                            p { class: "guide-lesson-subtitle", "{subtitle}" }
+                        }
+
+                        h3 { class: "guide-blend-heading", "{heading}" }
+
+                        // Animated single-word blending stage
+                        div {
+                            class: if tick > 0 { "interactive-stage anim-blend" } else { "interactive-stage" },
+                            key: "stage-{idx}-{tick}",
+                            div { class: "guide-cells interactive-cells",
+                                for (ci, (text, is_hl)) in row.cells.iter().enumerate() {
+                                    {
+                                        let cell_text = *text;
+                                        let is_cell_pop = popped_cell == Some(ci);
+                                        let delay_class = match ci {
+                                            0 => "blend-step-0",
+                                            1 => "blend-step-1",
+                                            _ => "blend-step-2",
+                                        };
+                                        let base = if *is_hl { "guide-cell highlight interactive-cell" } else { "guide-cell interactive-cell" };
+                                        let extra = if is_cell_pop { " cell-tapped" } else { "" };
+                                        rsx! {
+                                            button {
+                                                class: "{base} {delay_class}{extra}",
+                                                onclick: move |_| {
+                                                    active_cell.set(Some(ci));
+                                                    speak_text(cell_text, 0.8);
+                                                },
+                                                "{cell_text}"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            span { class: "guide-arrow blend-step-arrow", "→" }
+                            button {
+                                class: "guide-result-word interactive-result blend-step-word",
+                                onclick: move |_| {
+                                    active_cell.set(None);
+                                    anim_tick.set(anim_tick() + 1);
+                                    speak_text(word_for_result, 0.85);
+                                },
+                                "{row.word}"
+                            }
+                        }
+
+                        // Stepper & Speech buttons
+                        div { class: "tts-controls",
+                            button {
+                                class: "tts-btn tts-nav",
+                                onclick: move |_| {
+                                    active_idx.set(prev_idx);
+                                    active_cell.set(None);
+                                    anim_tick.set(anim_tick() + 1);
+                                    speak_text(prev_word, 0.85);
+                                },
+                                "← Prev"
+                            }
+                            button {
+                                class: "tts-btn tts-speak",
+                                onclick: move |_| {
+                                    active_cell.set(None);
+                                    anim_tick.set(anim_tick() + 1);
+                                    speak_text(word_for_speak, 0.85);
+                                },
+                                "🔊 Speak"
+                            }
+                            button {
+                                class: "tts-btn tts-stop",
+                                onclick: move |_| stop_speech(),
+                                "⏹ Stop"
+                            }
+                            button {
+                                class: "tts-btn tts-nav",
+                                onclick: move |_| {
+                                    active_idx.set(next_idx);
+                                    active_cell.set(None);
+                                    anim_tick.set(anim_tick() + 1);
+                                    speak_text(next_word, 0.85);
+                                },
+                                "Next →"
+                            }
+                        }
+
+                        // Quick word pills for this lesson
+                        div { class: "interactive-word-pills",
+                            for (wi, (_, wrow)) in flat.iter().enumerate() {
+                                {
+                                    let w = wrow.word;
+                                    rsx! {
+                                        button {
+                                            class: if wi == idx { "word-pill active" } else { "word-pill" },
+                                            onclick: move |_| {
+                                                active_idx.set(wi);
+                                                active_cell.set(None);
+                                                anim_tick.set(anim_tick() + 1);
+                                                speak_text(w, 0.85);
+                                            },
+                                            "{w}"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                PageContent::SightWords { words } => {
+                    let all_text = words.join(", ");
+                    let tick = *anim_tick.read();
+                    let sel = *active_idx.read();
+                    rsx! {
+                        div { class: "guide-lesson-header",
+                            span { class: "guide-lesson-badge", "Sight Words" }
+                            p { class: "guide-lesson-subtitle", "Tap any word to hear it" }
+                        }
+                        div { class: "guide-sight-grid",
+                            for (i, word) in words.iter().enumerate() {
+                                {
+                                    let w = *word;
+                                    let is_active = sel == i && tick > 0;
+                                    let key_tick = if is_active { tick } else { 0 };
+                                    rsx! {
+                                        button {
+                                            key: "sight-{i}-{key_tick}",
+                                            class: if is_active { "guide-sight-word interactive-tile anim-bounce" } else { "guide-sight-word interactive-tile" },
+                                            onclick: move |_| {
+                                                active_idx.set(i);
+                                                anim_tick.set(anim_tick() + 1);
+                                                speak_text(w, 0.85);
+                                            },
+                                            "{w}"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        div { class: "tts-controls",
+                            button {
+                                class: "tts-btn tts-speak",
+                                onclick: move |_| {
+                                    anim_tick.set(anim_tick() + 1);
+                                    speak_text(&all_text, 0.8);
+                                },
+                                "🔊 Read All"
+                            }
+                            button {
+                                class: "tts-btn tts-stop",
+                                onclick: move |_| stop_speech(),
+                                "⏹ Stop"
+                            }
+                        }
+                    }
+                }
+                PageContent::ConceptIntro {
+                    lessons,
+                    title,
+                    subtitle,
+                    remember,
+                    example,
+                    explanation,
+                } => {
+                    let spoken = format!("{title}. {remember} {explanation}");
+                    let tick = *anim_tick.read();
+                    rsx! {
+                        div { class: "guide-concept anim-pop-in", key: "concept-{tick}",
+                            p { class: "guide-concept-lessons", "{lessons}" }
+                            h2 { class: "guide-concept-title", "{title}" }
+                            p { class: "guide-concept-subtitle", "{subtitle}" }
+                            div { class: "guide-concept-box",
+                                p { class: "guide-concept-remember", "{remember}" }
+                                p { class: "guide-concept-example", "{example}" }
+                                p { class: "guide-concept-explanation", "{explanation}" }
+                            }
+                        }
+                        div { class: "tts-controls",
+                            button {
+                                class: "tts-btn tts-speak",
+                                onclick: move |_| {
+                                    anim_tick.set(anim_tick() + 1);
+                                    speak_text(&spoken, 0.92);
+                                },
+                                "🔊 Read Aloud"
+                            }
+                            button {
+                                class: "tts-btn tts-stop",
+                                onclick: move |_| stop_speech(),
+                                "⏹ Stop"
+                            }
+                        }
+                    }
+                }
+                PageContent::Sentences { lesson, subtitle, lines } => {
+                    let tick = *anim_tick.read();
+                    let sel = *active_idx.read();
+                    let all_text: String = lines
+                        .iter()
+                        .map(sentence_plain_text)
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    rsx! {
+                        div { class: "guide-lesson-header",
+                            span { class: "guide-lesson-badge", "{lesson}" }
+                            p { class: "guide-lesson-subtitle", "{subtitle}" }
+                        }
+                        p { class: "interactive-hint", "Tap any sentence to hear it" }
+                        div { class: "guide-sentences",
+                            for (i, line) in lines.iter().enumerate() {
+                                {
+                                    let plain = sentence_plain_text(line);
+                                    let is_active = sel == i && tick > 0;
+                                    let key_tick = if is_active { tick } else { 0 };
+                                    rsx! {
+                                        button {
+                                            key: "sent-{i}-{key_tick}",
+                                            class: if is_active { "guide-sentence interactive-sentence active anim-bounce" } else { "guide-sentence interactive-sentence" },
+                                            onclick: move |_| {
+                                                active_idx.set(i);
+                                                anim_tick.set(anim_tick() + 1);
+                                                speak_text(&plain, 0.85);
+                                            },
+                                            span { class: "sentence-speaker", "🔊" }
+                                            span {
+                                                for (text, is_hl) in line.parts {
+                                                    if *is_hl {
+                                                        span { class: "guide-hl", "{text}" }
+                                                    } else {
+                                                        span { "{text}" }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        div { class: "tts-controls",
+                            button {
+                                class: "tts-btn tts-speak",
+                                onclick: move |_| {
+                                    anim_tick.set(anim_tick() + 1);
+                                    speak_text(&all_text, 0.85);
+                                },
+                                "🔊 Read All"
+                            }
+                            button {
+                                class: "tts-btn tts-stop",
+                                onclick: move |_| stop_speech(),
+                                "⏹ Stop"
                             }
                         }
                     }

@@ -825,6 +825,295 @@ body {
     color: #d62828;
 }
 
+/* Two-mode toggle (Full Slides vs Interactive) */
+.guide-view-toggle {
+    display: inline-flex;
+    gap: 0.4rem;
+    background: #fff;
+    padding: 0.3rem;
+    border-radius: 50px;
+    border: 2px solid #2a9d8f;
+    box-shadow: 0 2px 10px rgba(42, 157, 143, 0.12);
+}
+
+.guide-view-btn {
+    padding: 0.45rem 1.1rem;
+    border: none;
+    border-radius: 50px;
+    background: transparent;
+    color: #264653;
+    font-size: clamp(0.88rem, 3.3vw, 1rem);
+    font-weight: 700;
+    cursor: pointer;
+    min-height: 40px;
+    transition: background 0.15s, color 0.15s, transform 0.12s;
+    touch-action: manipulation;
+}
+
+.guide-view-btn.active {
+    background: #2a9d8f;
+    color: #fff;
+    box-shadow: 0 2px 8px rgba(42, 157, 143, 0.30);
+}
+
+/* Interactive lesson cards */
+.guide-page-interactive {
+    border-color: #cdeae5;
+    box-shadow: 0 10px 30px rgba(42, 157, 143, 0.12);
+}
+
+.interactive-hint {
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: #6b7280;
+    margin-top: -0.5rem;
+}
+
+.interactive-stage {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: clamp(0.75rem, 3.5vw, 1.5rem);
+    padding: 1rem 0.75rem;
+    width: 100%;
+    background: #fffdf7;
+    border: 2px dashed #f4a261;
+    border-radius: 16px;
+}
+
+.interactive-cells {
+    box-shadow: 0 4px 14px rgba(38, 70, 83, 0.10);
+}
+
+.interactive-cell {
+    background: #fff;
+    border: none;
+    border-right: 2px solid #264653;
+    cursor: pointer;
+    transition: transform 0.14s, background 0.14s;
+    touch-action: manipulation;
+}
+
+.interactive-cell:last-child {
+    border-right: none;
+}
+
+.interactive-cell:hover {
+    background: #fef3c7;
+}
+
+.interactive-cell:active,
+.interactive-cell.cell-tapped {
+    transform: scale(1.1);
+    background: #fde68a;
+}
+
+.interactive-result {
+    background: #fff;
+    border: 2.5px solid #2a9d8f;
+    border-radius: 14px;
+    padding: 0.45rem 1.1rem;
+    cursor: pointer;
+    min-width: clamp(92px, 26vw, 140px);
+    text-align: center;
+    box-shadow: 0 4px 12px rgba(42, 157, 143, 0.18);
+    transition: transform 0.14s, box-shadow 0.14s;
+    touch-action: manipulation;
+}
+
+.interactive-result:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 6px 16px rgba(42, 157, 143, 0.28);
+}
+
+.interactive-result:active {
+    transform: scale(0.96);
+}
+
+.tts-controls {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.55rem;
+    width: 100%;
+}
+
+.tts-btn {
+    padding: 0.55rem 1.15rem;
+    border: none;
+    border-radius: 50px;
+    font-size: clamp(0.88rem, 3.3vw, 1rem);
+    font-weight: 700;
+    cursor: pointer;
+    min-height: 44px;
+    transition: transform 0.12s, box-shadow 0.12s, background 0.12s;
+    touch-action: manipulation;
+}
+
+.tts-btn:active {
+    transform: scale(0.96);
+}
+
+.tts-speak {
+    background: #2a9d8f;
+    color: #fff;
+    box-shadow: 0 4px 12px rgba(42, 157, 143, 0.30);
+}
+
+.tts-speak:hover {
+    background: #23867a;
+}
+
+.tts-stop {
+    background: #e9e0cd;
+    color: #264653;
+}
+
+.tts-stop:hover {
+    background: #dfd2b6;
+}
+
+.tts-nav {
+    background: #fff;
+    color: #264653;
+    border: 2px solid #f4a261;
+}
+
+.tts-nav:hover {
+    background: #fff5e6;
+}
+
+.interactive-word-pills {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.45rem;
+    width: 100%;
+}
+
+.word-pill {
+    padding: 0.4rem 0.9rem;
+    border-radius: 50px;
+    border: 2px solid #e5e7eb;
+    background: #f9fafb;
+    color: #264653;
+    font-size: 0.95rem;
+    font-weight: 700;
+    cursor: pointer;
+    min-height: 38px;
+    transition: all 0.15s;
+    touch-action: manipulation;
+}
+
+.word-pill.active {
+    border-color: #e76f51;
+    background: #e76f51;
+    color: #fff;
+    box-shadow: 0 2px 8px rgba(231, 111, 81, 0.30);
+}
+
+.interactive-tile {
+    cursor: pointer;
+    transition: transform 0.14s, box-shadow 0.14s, border-color 0.14s;
+    touch-action: manipulation;
+}
+
+.interactive-tile:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 6px 14px rgba(244, 162, 97, 0.25);
+}
+
+.interactive-sentence {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.6rem;
+    background: #fffdf7;
+    border: 2px solid #f1e6cf;
+    border-radius: 14px;
+    padding: 0.75rem 1rem;
+    cursor: pointer;
+    transition: transform 0.14s, border-color 0.14s, background 0.14s;
+    touch-action: manipulation;
+}
+
+.interactive-sentence:hover {
+    border-color: #2a9d8f;
+    background: #f0fdfa;
+}
+
+.interactive-sentence.active {
+    border-color: #2a9d8f;
+    background: #e0f2f1;
+    box-shadow: 0 4px 12px rgba(42, 157, 143, 0.18);
+}
+
+.sentence-speaker {
+    font-size: 1.15rem;
+    flex-shrink: 0;
+}
+
+/* Interactive animations */
+@keyframes pop-in {
+    0%   { opacity: 0.65; transform: scale(0.95); }
+    60%  { opacity: 1;    transform: scale(1.02); }
+    100% { opacity: 1;    transform: scale(1); }
+}
+
+@keyframes tile-bounce {
+    0%   { transform: scale(1); }
+    35%  { transform: scale(1.12); background: #fde68a; }
+    70%  { transform: scale(0.97); }
+    100% { transform: scale(1); }
+}
+
+@keyframes blend-cell-pop {
+    0%   { transform: scale(1);    background: inherit; }
+    45%  { transform: scale(1.16); background: #fde68a; }
+    100% { transform: scale(1); }
+}
+
+@keyframes arrow-slide {
+    0%   { transform: translateX(-6px) scale(0.9); opacity: 0.4; }
+    60%  { transform: translateX(4px)  scale(1.2); opacity: 1; }
+    100% { transform: translateX(0)    scale(1);   opacity: 1; }
+}
+
+@keyframes word-reveal {
+    0%   { transform: scale(0.86); box-shadow: 0 0 0 0 rgba(42, 157, 143, 0.55); }
+    55%  { transform: scale(1.1);  box-shadow: 0 0 0 12px rgba(42, 157, 143, 0); }
+    100% { transform: scale(1);    box-shadow: 0 4px 12px rgba(42, 157, 143, 0.18); }
+}
+
+.anim-pop-in {
+    animation: pop-in 0.35s ease-out both;
+}
+
+.anim-bounce {
+    animation: tile-bounce 0.42s ease-out both;
+}
+
+.anim-blend .blend-step-0 {
+    animation: blend-cell-pop 0.38s ease-out 0s both;
+}
+
+.anim-blend .blend-step-1 {
+    animation: blend-cell-pop 0.38s ease-out 0.22s both;
+}
+
+.anim-blend .blend-step-2 {
+    animation: blend-cell-pop 0.38s ease-out 0.44s both;
+}
+
+.anim-blend .blend-step-arrow {
+    animation: arrow-slide 0.35s ease-out 0.62s both;
+}
+
+.anim-blend .blend-step-word {
+    animation: word-reveal 0.48s ease-out 0.72s both;
+}
+
 
 @media (min-width: 600px) {
     .page { gap: 2rem; }
